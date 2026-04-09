@@ -52,7 +52,10 @@ jobsRoute.get('/', async (c) => {
   const date = c.req.query('date')
   if (!employeeId) return c.json({ error: 'employeeId required' }, 400)
 
-  const conditions = [eq(jobs.employeeId, employeeId)]
+  const conditions = []
+  if (employeeId !== 'ALL') {
+    conditions.push(eq(jobs.employeeId, employeeId))
+  }
   if (date) {
     const start = new Date(date)
     const end = new Date(start.getTime() + 86_400_000)
@@ -60,15 +63,16 @@ jobsRoute.get('/', async (c) => {
   }
 
   const rows = await db
-    .select()
+    .select({ job: jobs, employee: employees })
     .from(jobs)
-    .where(and(...(conditions as [typeof conditions[0], ...typeof conditions])))
+    .leftJoin(employees, eq(jobs.employeeId, employees.id))
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
     .orderBy(asc(jobs.startedAt))
 
   const result = await Promise.all(
-    rows.map(async (job) => {
-      const fullCheckIns = await getJobCheckIns(job.id)
-      return { ...job, checkIns: fullCheckIns }
+    rows.map(async (row) => {
+      const fullCheckIns = await getJobCheckIns(row.job.id)
+      return { ...row.job, employee: row.employee, checkIns: fullCheckIns }
     })
   )
   return c.json(result)

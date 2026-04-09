@@ -35,7 +35,7 @@ function Modal({ children, onClose }: { children: React.ReactNode; onClose?: () 
   )
 }
 
-function RouteMap({ job, onImageClick }: { job: Job | null; onImageClick: (url: string) => void }) {
+function RouteMap({ jobsToShow, onImageClick }: { jobsToShow: Job[]; onImageClick: (url: string) => void }) {
   const mapRef  = useRef<HTMLDivElement>(null)
   const leafRef = useRef<L.Map | null>(null)
 
@@ -47,55 +47,82 @@ function RouteMap({ job, onImageClick }: { job: Job | null; onImageClick: (url: 
     }
     const map = leafRef.current
     map.eachLayer(l => { if (!(l instanceof L.TileLayer)) map.removeLayer(l) })
-    if (!job || job.checkIns.length === 0) return
+    if (!jobsToShow || jobsToShow.length === 0) return
 
-    const latlngs = job.checkIns.map(c => [c.lat, c.lng] as L.LatLngTuple)
-    L.polyline(latlngs, { color: '#3B82F6', weight: 4, opacity: 0.8 }).addTo(map)
+    const allLatLngs: L.LatLngTuple[] = []
+    const colors = ['#3B82F6', '#EF4444', '#F59E0B', '#10B981', '#8B5CF6', '#EC4899', '#06B6D4']
 
-    job.checkIns.forEach((c, i) => {
-      const isStart = c.type === 'START'
-      const isEnd = c.type === 'END'
-      const color = isStart ? '#22C55E' : isEnd ? '#EF4444' : c.jobType?.color ?? '#3B82F6'
-      const title = isStart || isEnd ? TYPE_LABEL[c.type] : c.jobType?.name ?? 'จุดแวะ'
+    jobsToShow.forEach((job, jobIndex) => {
+      if (!job.checkIns || job.checkIns.length === 0) return
+      
+      const latlngs = job.checkIns.map(c => [c.lat, c.lng] as L.LatLngTuple)
+      allLatLngs.push(...latlngs)
+      const routeColor = colors[jobIndex % colors.length]
 
-      const icon = L.divIcon({
-        className: '',
-        html: `<div style="width:28px;height:28px;background:${color};border:3px solid white;border-radius:50%;box-shadow:0 2px 8px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:center;color:white;font-weight:bold;font-size:11px;">${i + 1}</div>`,
-        iconSize: [28, 28],
-        iconAnchor: [14, 14],
-      })
-      
-      const marker = L.marker([c.lat, c.lng], { icon }).addTo(map).bindPopup(`
-        <div style="font-family:Inter,sans-serif;min-width:180px">
-          <div style="font-weight:600;color:${color};margin-bottom:4px">${title}</div>
-          <div style="font-size:12px;color:#6B7280;margin-bottom:6px">${format(new Date(c.checkInTime), 'HH:mm น.')}</div>
-          ${c.note ? `<div style="font-size:12px;margin-bottom:8px;padding:4px;background:#f3f4f6;border-radius:4px;">${c.note}</div>` : ''}
-        </div>`, { maxWidth: 220 })
-      
-      const popupContent = document.createElement('div')
-      popupContent.innerHTML = `
-        <div style="font-family:Inter,sans-serif;min-width:180px">
-          <div style="font-weight:600;color:${color};margin-bottom:4px">${title}</div>
-          <div style="font-size:12px;color:#6B7280;margin-bottom:6px">${format(new Date(c.checkInTime), 'HH:mm น.')}</div>
-          ${c.note ? `<div style="font-size:12px;margin-bottom:8px;padding:4px;background:#f3f4f6;border-radius:4px;">${c.note}</div>` : ''}
-          <img src="${c.imageUrl}" style="width:100%;border-radius:8px;max-height:120px;object-fit:cover;cursor:pointer;" class="leaflet-popup-img"/>
-        </div>`
-      
-      marker.bindPopup(popupContent)
-      
-      marker.on('popupopen', () => {
-        const img = popupContent.querySelector('.leaflet-popup-img')
-        if (img) img.addEventListener('click', () => onImageClick(c.imageUrl))
+      // ดึงเส้นทางตามถนนกูเกิลจาก OSRM
+      if (latlngs.length >= 2) {
+        const coordsStr = job.checkIns.map(c => `${c.lng},${c.lat}`).join(';')
+        fetch(`https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=full&geometries=geojson`)
+          .then(r => r.json())
+          .then(data => {
+            if (data.code === 'Ok' && data.routes && data.routes[0]) {
+              const routeLatLngs = data.routes[0].geometry.coordinates.map((c: number[]) => [c[1], c[0]] as L.LatLngTuple)
+              L.polyline(routeLatLngs, { color: routeColor, weight: 5, opacity: 0.8 }).addTo(map)
+            } else {
+              L.polyline(latlngs, { color: routeColor, weight: 4, opacity: 0.7, dashArray: '8, 8' }).addTo(map)
+            }
+          })
+          .catch(() => {
+            L.polyline(latlngs, { color: routeColor, weight: 4, opacity: 0.7, dashArray: '8, 8' }).addTo(map)
+          })
+      } else {
+         // ถ้ามีแค่จุดเดียว ไม่รู้จะลากไปไหน
+      }
+
+      job.checkIns.forEach((c, i) => {
+        const isStart = c.type === 'START'
+        const isEnd = c.type === 'END'
+        const color = isStart ? '#22C55E' : isEnd ? '#EF4444' : c.jobType?.color ?? '#3B82F6'
+        const title = isStart || isEnd ? TYPE_LABEL[c.type] : c.jobType?.name ?? 'จุดแวะ'
+
+        const icon = L.divIcon({
+          className: '',
+          html: `<div style="width:28px;height:28px;background:${color};border:3px solid ${routeColor};border-radius:50%;box-shadow:0 2px 8px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:center;color:white;font-weight:bold;font-size:11px;">${i + 1}</div>`,
+          iconSize: [28, 28],
+          iconAnchor: [14, 14],
+        })
+        
+        const popupName = job.employee?.name ? `<div style="font-size:11px;color:#111827;font-weight:700;margin-bottom:2px">👤 ${job.employee.name}</div>` : ''
+        const marker = L.marker([c.lat, c.lng], { icon }).addTo(map)
+        
+        const popupContent = document.createElement('div')
+        popupContent.innerHTML = `
+          <div style="font-family:Inter,sans-serif;min-width:180px">
+            ${popupName}
+            <div style="font-weight:600;color:${color};margin-bottom:4px">${title}</div>
+            <div style="font-size:12px;color:#6B7280;margin-bottom:6px">${format(new Date(c.checkInTime), 'HH:mm น.')}</div>
+            ${c.note ? `<div style="font-size:12px;margin-bottom:8px;padding:4px;background:#f3f4f6;border-radius:4px;">${c.note}</div>` : ''}
+            <img src="${c.imageUrl}" style="width:100%;border-radius:8px;max-height:120px;object-fit:cover;cursor:pointer;" class="leaflet-popup-img"/>
+          </div>`
+        
+        marker.bindPopup(popupContent)
+        marker.on('popupopen', () => {
+          const img = popupContent.querySelector('.leaflet-popup-img')
+          if (img) img.addEventListener('click', () => onImageClick(c.imageUrl))
+        })
       })
     })
-    map.fitBounds(latlngs, { padding: [40, 40] })
-  }, [job, onImageClick])
+
+    if (allLatLngs.length > 0) {
+      map.fitBounds(allLatLngs, { padding: [40, 40] })
+    }
+  }, [jobsToShow, onImageClick])
 
   return <div ref={mapRef} className="map-container" />
 }
 
 export function AdminDashboard() {
-  const [selectedUserId, setSelectedUserId] = useState('')
+  const [selectedUserId, setSelectedUserId] = useState('ALL')
   const [selectedDate,   setSelectedDate]   = useState(format(new Date(), 'yyyy-MM-dd'))
   const [selectedJob,    setSelectedJob]    = useState<Job | null>(null)
   const [previewImage, setPreviewImage] = useState<string | null>(null)
@@ -107,8 +134,17 @@ export function AdminDashboard() {
     enabled: !!selectedUserId,
   })
 
-  useEffect(() => { if (employees.length > 0 && !selectedUserId) setSelectedUserId(employees[0].id) }, [employees, selectedUserId])
-  useEffect(() => { if (jobs.length > 0) setSelectedJob(jobs[0]); else setSelectedJob(null) }, [jobs])
+  // แสดงผลแผนที่: ถ้าไม่ได้เจาะจงคลิกรอบไหนเลย ให้โชว์รอบทั้งหมด!
+  const jobsToShow = selectedJob ? [selectedJob] : jobs
+
+  useEffect(() => { 
+    if (jobs.length > 0) {
+      if (selectedUserId !== 'ALL') setSelectedJob(jobs[0])
+      else setSelectedJob(null) 
+    } else {
+      setSelectedJob(null)
+    }
+  }, [jobs, selectedUserId])
 
   const [showReportModal, setShowReportModal] = useState(false)
   const [reportStart, setReportStart] = useState(selectedDate)
@@ -180,7 +216,7 @@ export function AdminDashboard() {
         </div>
         <div className="flex flex-wrap items-center gap-2 md:gap-3 md:ml-auto w-full md:w-auto">
           <select className="border px-3 py-2 rounded-lg text-sm flex-1 md:flex-none" value={selectedUserId} onChange={e => setSelectedUserId(e.target.value)}>
-            <option value="">-- เลือกพนักงาน --</option>
+            <option value="ALL">ดูทุกคน (All Employees)</option>
             {employees.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
           </select>
           <input type="date" value={selectedDate} onChange={e => setSelectedDate(e.target.value)} className="border px-3 py-2 rounded-lg text-sm flex-1 md:flex-none" />
@@ -195,15 +231,17 @@ export function AdminDashboard() {
       <div className="flex flex-col md:flex-row flex-1 overflow-hidden">
         <aside className="w-full md:w-80 bg-white border-b md:border-b-0 md:border-r border-gray-200 flex flex-col overflow-hidden flex-shrink-0 md:h-full h-[40vh]">
           <div className="p-4 border-b flex-shrink-0">
-            <h2 className="font-bold text-gray-800 tracking-wide text-sm">{selectedEmployee?.name || 'ไม่ได้เลือกพนักงาน'}</h2>
-            <p className="text-xs text-gray-500 mt-1">วันนี้มี {jobs.length} รอบวิ่ง</p>
+            <h2 className="font-bold text-gray-800 tracking-wide text-sm">{selectedUserId === 'ALL' ? 'แผนที่รวมพนักงานทุกคน' : selectedEmployee?.name || 'ไม่ได้เลือกพนักงาน'}</h2>
+            <p className="text-xs text-gray-500 mt-1">วันนี้มีวิ่งทั้งหมด {jobs.length} กะงาน</p>
           </div>
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
             {jobs.map((j, i) => (
-              <div key={j.id} className={`border rounded-xl cursor-pointer transition-colors ${selectedJob?.id === j.id ? 'border-line-green bg-green-50 shadow-sm' : 'border-gray-200 hover:bg-gray-50'}`} onClick={() => setSelectedJob(j)}>
+              <div key={j.id} className={`border rounded-xl cursor-pointer transition-colors ${selectedJob?.id === j.id ? 'border-line-green bg-green-50 shadow-sm' : 'border-gray-200 hover:bg-gray-50'}`} 
+                   onClick={() => setSelectedJob(selectedJob?.id === j.id ? null : j)}>
                 <div className="p-3 border-b border-gray-100 flex items-center justify-between">
                   <div>
-                    <p className="font-bold text-gray-800 text-sm">รอบที่ {i+1}</p>
+                    {selectedUserId === 'ALL' && <div className="text-[11px] font-bold text-line-green mb-0.5">👤 {j.employee?.name}</div>}
+                    <p className="font-bold text-gray-800 text-sm">กะงานที่ {i+1}</p>
                     <p className="text-xs text-gray-500">{format(new Date(j.startedAt), 'HH:mm')} - {j.endedAt ? format(new Date(j.endedAt), 'HH:mm') : 'กำลังดำเนินการ'}</p>
                   </div>
                   <span className="text-xs bg-white border px-2 py-1 rounded-lg">{j.checkIns.length} จุดแวะ</span>
@@ -235,7 +273,7 @@ export function AdminDashboard() {
         </aside>
 
         <main className="flex-1 relative min-h-[40vh] md:min-h-0 bg-gray-100">
-          <RouteMap job={selectedJob} onImageClick={setPreviewImage} />
+          <RouteMap jobsToShow={jobsToShow} onImageClick={setPreviewImage} />
         </main>
       </div>
 

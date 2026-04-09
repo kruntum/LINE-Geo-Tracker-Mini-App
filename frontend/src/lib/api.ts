@@ -45,6 +45,7 @@ export interface CheckIn {
 export interface Job {
   id: number
   employeeId: string
+  employee?: Employee
   status: 'ongoing' | 'completed'
   startedAt: string
   endedAt: string | null
