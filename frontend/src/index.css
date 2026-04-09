@@ -1,0 +1,39 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Inter', system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    background: #f8fdf9;
+    margin: 0;
+  }
+}
+
+/* Leaflet map container */
+.map-container {
+  height: 100%;
+  width: 100%;
+  border-radius: 0;
+}
+
+/* Fix Leaflet default icon path issue with Vite */
+.leaflet-default-icon-path {
+  background-image: url('https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png');
+}
+
+@layer components {
+  .btn-primary {
+    @apply flex items-center justify-center gap-2 w-full rounded-2xl py-4 px-6
+           text-white font-bold text-lg shadow-lg active:scale-95
+           transition-all duration-150 select-none;
+  }
+  .btn-start  { @apply btn-primary bg-line-green hover:bg-line-dark; }
+  .btn-check  { @apply btn-primary bg-blue-500 hover:bg-blue-600; }
+  .btn-end    { @apply btn-primary bg-red-500 hover:bg-red-600; }
+  .card       { @apply bg-white rounded-2xl shadow-sm border border-gray-100 p-4; }
+}
