@@ -4,7 +4,7 @@ import { format } from 'date-fns'
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { MapPin, ChevronLeft, Download } from 'lucide-react'
+import { MapPin, ChevronLeft, Download, Route, Navigation } from 'lucide-react'
 import { api, type Job, type Employee } from '../lib/api'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -35,15 +35,25 @@ function Modal({ children, onClose }: { children: React.ReactNode; onClose?: () 
   )
 }
 
-function RouteMap({ jobsToShow, onImageClick }: { jobsToShow: Job[]; onImageClick: (url: string) => void }) {
+interface RouteMapProps {
+  jobsToShow: Job[]
+  onImageClick: (url: string) => void
+  preference: 'fastest' | 'shortest'
+}
+
+function RouteMap({ jobsToShow, onImageClick, preference }: RouteMapProps) {
   const mapRef  = useRef<HTMLDivElement>(null)
   const leafRef = useRef<L.Map | null>(null)
+  const apiKey = import.meta.env.VITE_ORS_API_KEY 
 
   useEffect(() => {
     if (!mapRef.current) return
     if (!leafRef.current) {
       leafRef.current = L.map(mapRef.current).setView([13.756, 100.502], 12)
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 19 }).addTo(leafRef.current)
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { 
+        attribution: '© OpenStreetMap | Routing by <a href="https://openrouteservice.org" target="_blank">OpenRouteService</a>', 
+        maxZoom: 19 
+      }).addTo(leafRef.current)
     }
     const map = leafRef.current
     map.eachLayer(l => { if (!(l instanceof L.TileLayer)) map.removeLayer(l) })
@@ -59,24 +69,51 @@ function RouteMap({ jobsToShow, onImageClick }: { jobsToShow: Job[]; onImageClic
       allLatLngs.push(...latlngs)
       const routeColor = colors[jobIndex % colors.length]
 
-      // ดึงเส้นทางตามถนนกูเกิลจาก OSRM
+      // ดึงเส้นทางตามถนนกูเกิลจาก OpenRouteService (ORS)
       if (latlngs.length >= 2) {
-        const coordsStr = job.checkIns.map(c => `${c.lng},${c.lat}`).join(';')
-        fetch(`https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=full&geometries=geojson`)
-          .then(r => r.json())
-          .then(data => {
-            if (data.code === 'Ok' && data.routes && data.routes[0]) {
-              const routeLatLngs = data.routes[0].geometry.coordinates.map((c: number[]) => [c[1], c[0]] as L.LatLngTuple)
-              L.polyline(routeLatLngs, { color: routeColor, weight: 5, opacity: 0.8 }).addTo(map)
-            } else {
+        // ORS ใช้ [lng, lat]
+        const coordinates = job.checkIns.map(c => [c.lng, c.lat])
+        
+        if (apiKey) {
+          fetch('https://api.openrouteservice.org/v2/directions/driving-car/geojson', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Accept': 'application/json, application/geo+json, application/gpx+xml, img/png; charset=utf-8',
+              'Authorization': apiKey
+            },
+            body: JSON.stringify({
+              coordinates,
+              preference: preference, // 'fastest' หรือ 'shortest'
+            })
+          })
+            .then(r => {
+              if (!r.ok) {
+                return r.json().then(err => {
+                  console.error('ORS API Error:', err)
+                  throw new Error(err.error?.message || 'ORS API Failed')
+                })
+              }
+              return r.json()
+            })
+            .then(data => {
+              if (data.features && data.features[0]) {
+                const routeLatLngs = data.features[0].geometry.coordinates.map((c: number[]) => [c[1], c[0]] as L.LatLngTuple)
+                L.polyline(routeLatLngs, { color: routeColor, weight: 5, opacity: 0.8 }).addTo(map)
+              } else {
+                console.warn('ORS returned no features:', data)
+                L.polyline(latlngs, { color: routeColor, weight: 4, opacity: 0.7, dashArray: '8, 8' }).addTo(map)
+              }
+            })
+            .catch((err) => {
+              console.error('ORS Fetch Error:', err)
               L.polyline(latlngs, { color: routeColor, weight: 4, opacity: 0.7, dashArray: '8, 8' }).addTo(map)
-            }
-          })
-          .catch(() => {
-            L.polyline(latlngs, { color: routeColor, weight: 4, opacity: 0.7, dashArray: '8, 8' }).addTo(map)
-          })
-      } else {
-         // ถ้ามีแค่จุดเดียว ไม่รู้จะลากไปไหน
+            })
+        } else {
+          // Fallback ถ้าไม่มี API Key หรือ API Error
+          console.warn('VITE_ORS_API_KEY is missing')
+          L.polyline(latlngs, { color: routeColor, weight: 4, opacity: 0.7, dashArray: '8, 8' }).addTo(map)
+        }
       }
 
       job.checkIns.forEach((c, i) => {
@@ -116,7 +153,7 @@ function RouteMap({ jobsToShow, onImageClick }: { jobsToShow: Job[]; onImageClic
     if (allLatLngs.length > 0) {
       map.fitBounds(allLatLngs, { padding: [40, 40] })
     }
-  }, [jobsToShow, onImageClick])
+  }, [jobsToShow, onImageClick, preference, apiKey])
 
   return <div ref={mapRef} className="map-container" />
 }
@@ -126,6 +163,7 @@ export function AdminDashboard() {
   const [selectedDate,   setSelectedDate]   = useState(format(new Date(), 'yyyy-MM-dd'))
   const [selectedJob,    setSelectedJob]    = useState<Job | null>(null)
   const [previewImage, setPreviewImage] = useState<string | null>(null)
+  const [routingPref, setRoutingPref] = useState<'fastest' | 'shortest'>('fastest')
 
   const { data: employees = [] } = useQuery<Employee[]>({ queryKey: ['employees'], queryFn: api.listEmployees })
   const { data: jobs = [] } = useQuery<Job[]>({
@@ -273,7 +311,23 @@ export function AdminDashboard() {
         </aside>
 
         <main className="flex-1 relative min-h-[40vh] md:min-h-0 bg-gray-100">
-          <RouteMap jobsToShow={jobsToShow} onImageClick={setPreviewImage} />
+          {/* Routing Preference Toggle */}
+          <div className="absolute top-4 right-4 z-[1000] bg-white rounded-xl shadow-lg border border-gray-200 p-1 flex">
+            <button 
+              onClick={() => setRoutingPref('fastest')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${routingPref === 'fastest' ? 'bg-line-green text-white shadow-sm' : 'text-gray-500 hover:bg-gray-50'}`}
+            >
+              <Navigation className="w-3.5 h-3.5" /> เร็วที่สุด
+            </button>
+            <button 
+              onClick={() => setRoutingPref('shortest')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${routingPref === 'shortest' ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-500 hover:bg-gray-50'}`}
+            >
+              <Route className="w-3.5 h-3.5" /> สั้นที่สุด
+            </button>
+          </div>
+
+          <RouteMap jobsToShow={jobsToShow} onImageClick={setPreviewImage} preference={routingPref} />
         </main>
       </div>
 

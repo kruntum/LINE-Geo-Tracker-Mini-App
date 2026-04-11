@@ -4,7 +4,7 @@ import imageCompression from 'browser-image-compression'
 import liff from '@line/liff'
 import { format } from 'date-fns'
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch'
-import { Camera, CircleCheckBig, Clock, Plus, ChevronRight, X, TriangleAlert, Settings, RefreshCw } from 'lucide-react'
+import { Camera, CircleCheckBig, Clock, Plus, ChevronRight, X, TriangleAlert, Settings, RefreshCw, Smartphone } from 'lucide-react'
 import { api, type Job, type JobType, type CheckIn } from '../lib/api'
 
 interface Profile { userId: string; displayName: string; pictureUrl: string }
@@ -15,38 +15,52 @@ interface Profile { userId: string; displayName: string; pictureUrl: string }
 function getPosition(): Promise<GeolocationPosition> {
   return new Promise((resolve, reject) => {
     let isDone = false
+    let fallbackTimeout: any = null
 
-    // Fallback Timeout: iOS WebKit บางครั้งมีบั๊กไม่ยอมเรียกทั้ง resolve และ reject
-    const fallbackTimer = setTimeout(() => {
+    const cleanup = () => {
+      if (fallbackTimeout) clearTimeout(fallbackTimeout)
+    }
+
+    // ฟังก์ชันย่อยสำหรับดึงตำแหน่ง
+    const fetch = (high: boolean, timeout: number) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (!isDone) {
+            isDone = true
+            cleanup()
+            resolve(pos)
+          }
+        },
+        (err) => {
+          if (isDone) return
+          if (high) {
+            // ถ้า High Accuracy พลาด/Timeout ให้ลอง Low Accuracy ทันที
+            console.warn('GPS High Accuracy failed, falling back to Low Accuracy...')
+            fetch(false, 15000)
+          } else {
+            isDone = true
+            cleanup()
+            reject(err)
+          }
+        },
+        { 
+          enableHighAccuracy: high, 
+          timeout: timeout, 
+          maximumAge: high ? 0 : 30000 
+        }
+      )
+    }
+
+    // เริ่มต้นที่ High Accuracy 8 วินาที (ถ้าอยู่ในที่เปิดจะไวมาก)
+    fetch(true, 8000)
+
+    // ป้องกัน iOS ค้างเงียบ
+    fallbackTimeout = setTimeout(() => {
       if (!isDone) {
         isDone = true
         reject(new Error('MANUAL_TIMEOUT'))
       }
-    }, 10_000)
-
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        if (!isDone) {
-          isDone = true
-          clearTimeout(fallbackTimer)
-          resolve(pos)
-        }
-      },
-      (err) => {
-        if (!isDone) {
-          isDone = true
-          clearTimeout(fallbackTimer)
-          reject(err)
-        }
-      },
-      { 
-        // FIX (iOS Indoor Hang): iPhone จะค้างและหมุนติ้วตลอดกาลถ้าอยู่ในตึก 
-        // และเปิด enableHighAccuracy: true เนื่องจากหาสัญญาณดาวเทียมไม่เจอแล้วไม่ยอมส่ง timeout
-        enableHighAccuracy: false, // ปิด High Accuracy จะสลับไปใช้ Wi-Fi/Cellular ซึ่งไวมากและไม่ค้าง
-        timeout: 8_000,      // ให้ browser หมดเวลาที่ 8 วิ
-        maximumAge: 300_000  // ยอมรับพิกัดใน 5 นาทีที่ผ่านมา
-      }
-    )
+    }, 25000)
   })
 }
 
@@ -102,6 +116,72 @@ function Modal({ children, onClose }: { children: React.ReactNode; onClose?: () 
         {children}
       </div>
     </div>
+  )
+}
+
+// ─── Shortcut Guide Modal ──────────────────────────────
+function ShortcutGuideModal({ onClose }: { onClose: () => void }) {
+  const isInLine = liff.isInClient()
+  const isiOS = /iPhone|iPad|iPod/i.test(window.navigator.userAgent)
+  
+  const handleOpenBrowser = () => {
+    liff.openWindow({ url: window.location.href, external: true })
+  }
+
+  return (
+    <Modal onClose={onClose}>
+      <div className="text-center py-2">
+        <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mx-auto mb-4 border border-blue-100 shadow-sm">
+          <Smartphone className="w-8 h-8 text-blue-600" />
+        </div>
+        <h3 className="text-lg font-bold text-gray-800 mb-2">ติดตั้งแอปบนหน้าจอหลัก</h3>
+        
+        {isInLine ? (
+          <div className="space-y-4">
+            <p className="text-sm text-gray-500 leading-relaxed">
+              เพื่อให้ใช้งานได้สะดวกเหมือนแอปทั่วไป <br/>
+              กรุณากดปุ่มด้านล่างเพื่อเปิดด้วยเบราว์เซอร์หลัก <br/>
+              แล้วทำการติดตั้งลงเครื่องตามคำแนะนำครับ
+            </p>
+            <button onClick={handleOpenBrowser} className="w-full py-4 bg-line-green text-white font-bold rounded-xl shadow-lg shadow-green-100 active:scale-95 transition-all flex items-center justify-center gap-2">
+              🚀 เปิดด้วยเบราว์เซอร์เพื่อติดตั้ง
+            </button>
+          </div>
+        ) : (
+          <div className="text-left bg-gray-50 p-4 rounded-xl border border-gray-100">
+            <p className="text-sm font-bold text-gray-700 mb-3">ขั้นตอนการติดตั้ง:</p>
+            {isiOS ? (
+              <ul className="text-sm text-gray-600 space-y-3">
+                <li className="flex gap-2">
+                  <span className="w-5 h-5 bg-white border rounded flex items-center justify-center text-xs font-bold shrink-0">1</span>
+                  <span>กดปุ่ม <span className="font-bold text-blue-600">แชร์ (Share)</span> ที่แถบด้านล่าง</span>
+                </li>
+                <li className="flex gap-2">
+                  <span className="w-5 h-5 bg-white border rounded flex items-center justify-center text-xs font-bold shrink-0">2</span>
+                  <span>เลื่อนลงมาแล้วเลือกเมนู <br/><span className="font-bold text-gray-800">"เพิ่มไปยังหน้าจอโฮม"</span></span>
+                </li>
+              </ul>
+            ) : (
+              <ul className="text-sm text-gray-600 space-y-3">
+                <li className="flex gap-2">
+                  <span className="w-5 h-5 bg-white border rounded flex items-center justify-center text-xs font-bold shrink-0">1</span>
+                  <span>กดปุ่ม <span className="font-bold text-gray-800">เมนู (3 จุด)</span> ที่มุมขวาบน</span>
+                </li>
+                <li className="flex gap-2">
+                  <span className="w-5 h-5 bg-white border rounded flex items-center justify-center text-xs font-bold shrink-0">2</span>
+                  <span>เลือกเมนู <span className="font-bold text-gray-800">"ติดตั้งแอป"</span> หรือ <br/><span className="font-bold text-gray-800">"เพิ่มไปยังหน้าจอหลัก"</span></span>
+                </li>
+              </ul>
+            )}
+            <div className="mt-4 pt-3 border-t border-gray-100">
+              <p className="text-[10px] text-gray-400 text-center uppercase tracking-wider">Fast & Secure Tracking</p>
+            </div>
+          </div>
+        )}
+        
+        <button onClick={onClose} className="mt-4 text-sm text-gray-400 font-medium">ไว้ภายหลัง</button>
+      </div>
+    </Modal>
   )
 }
 
@@ -211,6 +291,7 @@ export function StaffApp() {
   const [readyToStartAfterForce, setReadyToStartAfterForce] = useState(false)
 
   const [previewImage, setPreviewImage] = useState<string | null>(null)
+  const [showShortcutGuide, setShowShortcutGuide] = useState(false)
 
   const cachedGpsRef     = useRef<GeolocationPosition | null>(null)
   const pendingActionRef = useRef<typeof gpsReadyFor>(null)
@@ -437,6 +518,11 @@ export function StaffApp() {
             <p className="font-bold">{profile?.displayName}</p>
             <p className="text-xs text-gray-500">{format(new Date(), 'dd/MM/yyyy')} • {employeeRole === 'admin' ? 'Admin' : 'Staff'}</p>
           </div>
+          {/* Smart Shortcut Button: Changes behavior based on LINE vs Browser */}
+          <button onClick={() => setShowShortcutGuide(true)} className="p-2 text-line-green hover:text-green-700 transition-colors bg-green-50 hover:bg-green-100 rounded-full flex gap-1 items-center" title="สร้างชอร์ตคัตหน้าจอ">
+            <Smartphone className="w-4 h-4" />
+            <span className="text-xs font-bold hidden sm:inline">สร้างหน้าจอโฮม</span>
+          </button>
           {employeeRole === 'admin' && (
             <a href="/admin" className="p-2 text-gray-400 hover:text-gray-800 transition-colors bg-gray-50 hover:bg-gray-100 rounded-full">
               <Settings className="w-5 h-5" />
@@ -510,12 +596,13 @@ export function StaffApp() {
         capture="environment"
         onChange={handleFileSelected}
         style={{
-          position: 'absolute',
-          width: 0,
-          height: 0,
+          position: 'fixed',
+          top: '-100px',
+          left: '-100px',
+          width: '1px',
+          height: '1px',
           opacity: 0,
-          pointerEvents: 'none',
-          overflow: 'hidden',
+          zIndex: -1,
         }}
       />
 
@@ -565,6 +652,10 @@ export function StaffApp() {
             </TransformWrapper>
           </div>
         </Modal>
+      )}
+      {/* Shortcut Guide Modal */}
+      {showShortcutGuide && (
+        <ShortcutGuideModal onClose={() => setShowShortcutGuide(false)} />
       )}
     </div>
   )
