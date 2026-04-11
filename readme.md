@@ -85,6 +85,35 @@ This is an **internal workforce management tool** designed for department heads 
 
 ---
 
+---
+
+## 🛠️ การตั้งค่าทางเทคนิค & การบำรุงรักษา (Technical Configuration)
+
+หากต้องการตั้งค่าระบบใหม่ หรือย้ายเครื่องเซิร์ฟเวอร์ โปรดตรวจสอบการตั้งค่าดังนี้:
+
+### 1. ตัวแปรแวดล้อม (Environment Variables)
+ในไฟล์ `frontend/.env` จะต้องมีข้อมูลดังนี้:
+- `VITE_LIFF_ID`: ไอดีของ LINE LIFF App
+- `VITE_ORS_API_KEY`: API Key จาก [OpenRouteService (ORS)](https://openrouteservice.org/) เพื่อใช้ในการลากเส้นทางตามถนนจริงบนแผนที่หน้า Admin
+
+### 2. การตั้งค่าเซิร์ฟเวอร์ (Nginx Optimization)
+เพื่อให้รองรับรูปถ่ายความละเอียดสูงจาก iPhone/Android ในไฟล์ Config ของ Nginx จะต้องเพิ่มบรรทัดดังนี้:
+```nginx
+server {
+    ...
+    client_max_body_size 50M; # สำคัญ: เพื่อไม่ให้การอัปโหลดรูปล้มเหลว
+    ...
+}
+```
+
+### 3. ขั้นตอนการใช้งานสำหรับพนักงาน (Staff App Note)
+เนื่องจากระบบมีการดึงพิกัด GPS แบบ **High Accuracy** เพื่อความแม่นยำสูงสุด:
+1. เมื่อพนักงานกดปุ่ม "เริ่มงาน" หรือ "เช็คอิน" ระบบจะใช้เวลาประมาณ 5-10 วินาทีในการระบุพิกัดที่แม่นยำ
+2. เมื่อระบบระบุพิกัดเสร็จ ปุ่ม "เปิดอุปกรณ์ถ่ายภาพ" จะปรากฏขึ้นเพื่อให้ถ่ายรูป
+3. หากสัญญาณ GPS อ่อน ระบบจะสลับไปใช้สัญญาณ Wi-Fi/Cellular โดยอัตโนมัติเพื่อให้ใช้งานต่อไปได้
+
+---
+
 ### 💡 Final Tips for you:
 
 - **Run Phase 1 first** to make sure your Docker containers are healthy.
